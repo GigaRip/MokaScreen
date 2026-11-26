@@ -11,9 +11,8 @@
 # Thunderbolt Bridge), unzip, and drag MokaScreen to /Applications. A notarized app opens
 # on an MDM-managed Mac without needing Xcode or an admin override.
 #
-# One-time prerequisite: a notarytool keychain profile for team G3RSHR4W5U. MokaRig's
-# profile works because notarization credentials are per team, not per app:
-#   xcrun notarytool store-credentials "mokarig-notary" \
+# One-time prerequisite: MokaScreen's own notarytool keychain profile for team G3RSHR4W5U:
+#   xcrun notarytool store-credentials "mokascreen-notary" \
 #       --apple-id <apple-id> --team-id G3RSHR4W5U --password <app-specific-pw>
 #
 # Run from the repo root (where MokaScreen.xcodeproj lives).
@@ -23,7 +22,7 @@ set -euo pipefail
 SCHEME="MokaScreen"
 PROJECT="MokaScreen.xcodeproj"
 TEAM_ID="G3RSHR4W5U"
-NOTARY_PROFILE="${NOTARY_PROFILE:-mokarig-notary}"
+NOTARY_PROFILE="${NOTARY_PROFILE:-mokascreen-notary}"
 NOTARIZE="${NOTARIZE:-1}"
 OUT_DIR="$HOME/MokaScreenReleases/Builds"
 BUILD_DIR="build/release"

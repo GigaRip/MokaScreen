@@ -8,7 +8,7 @@
 # One-time prerequisites (already done on your machine unless noted):
 #   Terminal allowed to control Finder, which lays out the DMG window (macOS asks once)
 #   brew install cmark                                # renders release notes
-#   xcrun notarytool store-credentials "mokarig-notary" \
+#   xcrun notarytool store-credentials "mokascreen-notary" \
 #       --apple-id <apple-id> --team-id G3RSHR4W5U --password <app-specific-pw>
 #   npm install -g wrangler && wrangler login        # for R2 upload
 #   MokaScreen's own Sparkle EdDSA key, in the login keychain under the account
@@ -16,7 +16,7 @@
 #   public half. Back it up; installed copies accept only updates it signed:
 #       generate_keys --account mokascreen -x <private-key-file>
 #
-# Notarization credentials are per team, so MokaRig's notarytool profile serves here too.
+# MokaScreen has its own notarytool profile and app-specific password, apart from MokaRig's.
 #
 # The script expects to be run from the repo root (where MokaScreen.xcodeproj lives).
 
@@ -26,7 +26,7 @@ set -euo pipefail
 SCHEME="MokaScreen"
 PROJECT="MokaScreen.xcodeproj"          # switch to -workspace if you adopt one
 SIGN_ID="Developer ID Application: GigaRip LLC (G3RSHR4W5U)"
-NOTARY_PROFILE="mokarig-notary"
+NOTARY_PROFILE="mokascreen-notary"
 SPARKLE_ACCOUNT="mokascreen"
 BUCKET="mokascreen-downloads"
 PUBLIC_BASE="https://downloads.mokascreen.com"
