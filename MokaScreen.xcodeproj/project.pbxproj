@@ -295,6 +295,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = "-lrdma";
 				PRODUCT_BUNDLE_IDENTIFIER = com.gigarip.mokascreen.dev;
 				PRODUCT_MODULE_NAME = MokaScreen;
 				PRODUCT_NAME = "MokaScreen Dev";
@@ -324,6 +325,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = "-lrdma";
 				PRODUCT_BUNDLE_IDENTIFIER = com.gigarip.mokascreen;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = macosx;

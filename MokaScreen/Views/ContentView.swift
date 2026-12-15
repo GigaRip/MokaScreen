@@ -136,6 +136,7 @@ struct SenderStatsView: View {
 	var body: some View {
 		StatRow("Captured", String(format: "%.0f fps", stats.capturedFPS))
 		StatRow("Sent", String(format: "%.0f fps  ·  %.2f Gbps", stats.sentFPS, stats.gigabitsPerSecond))
+		StatRow("Pixels", stats.pixelsOverRDMA ? "RDMA over Thunderbolt" : "TCP")
 		StatRow("Shown on the display Mac", stats.displayPresentedFPS > 0 ? String(format: "%.0f fps", stats.displayPresentedFPS) : "—")
 		// Draws, not frames: one draw can apply several frames, so fewer draws than frames shown
 		// means frames were folded together. Under Smooth Motion the time from a frame's arrival to

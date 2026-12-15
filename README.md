@@ -22,6 +22,10 @@ a Thunderbolt 4 cable, or a Mac with Thunderbolt 4 ports — the picture is just
 sharp, but whole-screen changes (switching Spaces, full-screen video) need more than
 Thunderbolt 4 networking carries at 120 Hz, so those drop below 120 frames per second.
 
+With Thunderbolt 5 on both Macs, turning on **System Settings › Privacy & Security ›
+RDMA over Thunderbolt** on both (then restarting) makes frame times steadier: pixels
+then go by RDMA instead of TCP.
+
 The extended display runs at the display Mac's refresh rate: up to 120 Hz on a
 ProMotion screen, 60 Hz on a MacBook Air. MokaScreen has been tested on two 16-inch
 MacBook Pros with M5 Max.
@@ -99,6 +103,11 @@ CGVirtualDisplay (HiDPI, 120 Hz)
 
 - **Bandwidth.** A full frame is ~31 MB; 120 Hz raw is ~30 Gbps and a single TCP
 	stream over Thunderbolt 5 measured ~69 Gbps, so frames go out uncompressed.
+- **RDMA over Thunderbolt.** With it turned on at both Macs, only the headers and
+	other messages stay on TCP; pixels go by RDMA SEND from the capture buffer straight
+	into the display Mac's GPU-shared buffers. A full frame then takes 3.7 ms instead
+	of 4.7 at the median, and under 4 ms instead of about 16 at worst, for about a
+	quarter of TCP's CPU. If RDMA fails twice in a row, pixels go back to TCP.
 - **Dirty rectangles** cut latency rather than bandwidth: a typing update is a few
 	kilobytes instead of 3.6 ms of wire time.
 - **Latest-frame-wins.** If the network stalls, newer captures replace the waiting
@@ -137,7 +146,8 @@ bookkeeping of drawables in flight.
 **MokaScreen › Settings** (⌘,) holds Smooth Motion, its smoothness margin, holding
 the display at 120 Hz, and Show statistics; these are kept the same on both Macs.
 Its **Developer mode** checkbox, for this Mac only, adds the **Develop** menu with
-the loopback test and the measuring tools below. Without it the menu is hidden.
+the loopback test and the measuring tools below, and **Send Pixels over RDMA**, on
+by default, which keeps pixels on TCP when off. Without it the menu is hidden.
 
 ### Trying it on one Mac
 

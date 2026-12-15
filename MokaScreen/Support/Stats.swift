@@ -12,6 +12,8 @@ import Foundation
 /// One second of sender activity.
 struct SenderSnapshot: Equatable {
 	var interval: Double = 0
+	/// The connection carries pixels over RDMA over Thunderbolt rather than TCP.
+	var pixelsOverRDMA = false
 	var capturedFrames = 0
 	var sentFrames = 0
 	var supersededFrames = 0
@@ -118,6 +120,7 @@ final class SenderStats: @unchecked Sendable {
 	private var recentSends = RecentLatencies()
 	private var displayReport: DisplayReportMessage?
 	private var paceReport: PaceReportMessage?
+	private var pixelsOverRDMA = false
 	private var since = Date()
 
 	/// Frames behind ``SenderSnapshot/recentLatency``.
@@ -125,6 +128,11 @@ final class SenderStats: @unchecked Sendable {
 
 	func recordCaptured() {
 		lock.withLock { current.capturedFrames += 1 }
+	}
+
+	/// Records how the current connection carries pixels.
+	func setPixelsOverRDMA(_ overRDMA: Bool) {
+		lock.withLock { pixelsOverRDMA = overRDMA }
 	}
 
 	func recordSuperseded() {
@@ -193,6 +201,7 @@ final class SenderStats: @unchecked Sendable {
 			var snapshot = current
 			let now = Date()
 			snapshot.interval = now.timeIntervalSince(since)
+			snapshot.pixelsOverRDMA = pixelsOverRDMA
 			snapshot.meanCoverage = current.sentFrames > 0 ? coverageSum / Double(current.sentFrames) : 0
 			let sorted = latencies.sorted()
 			snapshot.latencyP50 = Percentile.of(sorted, 0.5)

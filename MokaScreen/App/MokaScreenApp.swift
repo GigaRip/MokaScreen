@@ -15,6 +15,7 @@ import SwiftUI
 struct MokaScreenApp: App {
 	@State private var model = AppModel()
 	@AppStorage(DeveloperModePreference.key) private var developerMode = false
+	@AppStorage(RDMAPreference.key) private var pixelsOverRDMA = RDMAPreference.defaultValue
 
 	/// Drives in-app updates via Sparkle. Held for the app's lifetime so the updater keeps
 	/// running; `startingUpdater: true` begins checking for updates at launch.
@@ -70,6 +71,9 @@ struct MokaScreenApp: App {
 				.keyboardShortcut("t", modifiers: [.command, .option])
 				.disabled(!model.sender.canRecordTiming)
 			Divider()
+			// Takes effect at the next connection.
+			Toggle("Send Pixels over RDMA", isOn: $pixelsOverRDMA)
+			Divider()
 			Button("Open Statistics Folder") {
 				let url = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/MokaScreen")
 				try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -92,6 +96,18 @@ enum StatisticsPreference {
 	static var isOn: Bool {
 		get { UserDefaults.standard.bool(forKey: key) }
 		set { UserDefaults.standard.set(newValue, forKey: key) }
+	}
+}
+
+/// Whether this Mac lets pixels go over RDMA over Thunderbolt (Develop › Send Pixels over RDMA).
+/// Pixels use RDMA only with it on at both Macs, and both Macs set up for RDMA. This Mac's only;
+/// not shared.
+enum RDMAPreference {
+	static let key = "pixelsOverRDMA"
+	static let defaultValue = true
+
+	static func isOn(in defaults: UserDefaults) -> Bool {
+		defaults.object(forKey: key) as? Bool ?? defaultValue
 	}
 }
 

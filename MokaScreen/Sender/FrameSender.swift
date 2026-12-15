@@ -122,6 +122,7 @@ final class FrameSender {
 		condition.signal()
 		condition.unlock()
 		stream.close()
+		pixels.close()
 	}
 
 	private func sendLoop() {
@@ -256,7 +257,11 @@ final class FrameSender {
 
 		inflight.record(frameID: frameID, captureTime: frame.captureTime)
 		let start = HostClock.now
-		try pixels.writeFrame(UnsafeBufferPointer(rebasing: chunks[0..<count]), isPixels: UnsafeBufferPointer(rebasing: isPixels[0..<count]))
+		// The IOSurface, not the pixel buffer, owns the memory: holding pixel buffers would starve
+		// ScreenCaptureKit's pool, while its surfaces are reused at the same addresses.
+		let owner: AnyObject = CVPixelBufferGetIOSurface(pixelBuffer)?.takeUnretainedValue() ?? pixelBuffer
+		let source = PixelSource(memory: UnsafeRawBufferPointer(start: base, count: bytesPerRow * CVPixelBufferGetHeight(pixelBuffer)), owner: owner)
+		try pixels.writeFrame(UnsafeBufferPointer(rebasing: chunks[0..<count]), isPixels: UnsafeBufferPointer(rebasing: isPixels[0..<count]), source: source)
 		let end = HostClock.now
 		let coverage = Double(payloadBytes) / Double(width * height * 4)
 		stats.recordSent(bytes: payloadBytes + headerSlots * Wire.headerSize, rects: rects.count, coverage: coverage, seconds: Double(end &- start) / 1e9, sinceHandoff: frame.handoffTime.map { Double(end &- min(end, $0)) / 1e9 })

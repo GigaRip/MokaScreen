@@ -228,7 +228,9 @@ final class ReceiverSession {
 		receiverStats.resetRecent()
 		var connection: Connection!
 		let clock = ClockSync()
-		let receiver = FrameReceiver(stream: stream, sink: renderer, stats: receiverStats, clock: clock, onHello: { [weak self] hello in
+		// The loopback test's sender is this same Mac, which cannot be both ends of RDMA.
+		let acceptsRDMA = presentation == .fullScreen && RDMAPreference.isOn(in: .standard)
+		let receiver = FrameReceiver(stream: stream, acceptsRDMA: acceptsRDMA, sink: renderer, stats: receiverStats, clock: clock, onHello: { [weak self] hello in
 			Task { @MainActor in
 				guard let self, self.connection === connection else { return }
 				self.show(connection, peer: stream.peerDescription, hello: hello)

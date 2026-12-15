@@ -85,6 +85,11 @@ final class SenderSession {
 	@ObservationIgnored private var statsTimer: Timer?
 	@ObservationIgnored private var recorder: StatsRecorder?
 	@ObservationIgnored private var loopback = false
+	/// RDMA connections in a row that failed or ended within ``rdmaTrialSeconds``. At
+	/// ``rdmaFailureLimit`` pixels go over TCP until the next ``start(loopback:)``.
+	@ObservationIgnored private var rdmaFailures = 0
+	static let rdmaFailureLimit = 2
+	static let rdmaTrialSeconds = 10.0
 	/// Identifies the current virtual display, so a termination callback from one that has
 	/// already been replaced is ignored.
 	@ObservationIgnored private var displayGeneration = 0
@@ -149,6 +154,7 @@ final class SenderSession {
 	func start(loopback: Bool = false) {
 		guard status == .stopped else { return }
 		self.loopback = loopback
+		rdmaFailures = 0
 		status = .starting
 		lastError = nil
 		startStatsTimer()
@@ -406,17 +412,23 @@ final class SenderSession {
 		}
 		let size = display.currentPixelSize
 		let hello = HelloMessage(width: UInt32(size.width), height: UInt32(size.height))
+		// The same Mac cannot be both ends of RDMA, so the loopback test stays on TCP.
+		let offersRDMA = !loopback && RDMAPreference.isOn(in: .standard) && rdmaFailures < Self.rdmaFailureLimit
+		let pixels: RDMAPixelChannel?
 		do {
-			try await Task.detached(priority: .userInitiated) {
-				try Self.handshake(on: stream, hello: hello)
+			pixels = try await Task.detached(priority: .userInitiated) {
+				try Self.handshake(on: stream, hello: hello, offersRDMA: offersRDMA, frameBytes: size.width * size.height * 4)
 			}.value
 		} catch {
 			stream.close()
+			if case TransportError.rdma = error {
+				noteRDMAFailure()
+			}
 			return error
 		}
 
 		let closed = AsyncStream<Error>.makeStream()
-		let sender = FrameSender(stream: stream, width: size.width, height: size.height, stats: senderStats, settings: SharedSettings.current, onSettings: { [weak self] settings in
+		let sender = FrameSender(stream: stream, pixels: pixels, width: size.width, height: size.height, stats: senderStats, settings: SharedSettings.current, onSettings: { [weak self] settings in
 			Task { @MainActor in self?.settingsSync.receive(settings) }
 		}, onInput: { [injector] input in
 			injector.handle(input)
@@ -425,6 +437,7 @@ final class SenderSession {
 			closed.continuation.finish()
 		}
 		senderStats.resetRecent()
+		senderStats.setPixelsOverRDMA(pixels != nil)
 		history = []
 		link.setSender(sender)
 		status = .connected(name)
@@ -436,6 +449,7 @@ final class SenderSession {
 		let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Streaming a display to another Mac")
 		defer { ProcessInfo.processInfo.endActivity(activity) }
 		Log.transport.info("Connected to \(name, privacy: .public) at \(stream.peerDescription, privacy: .public)")
+		let connectedAt = Date()
 
 		let error = await withTaskCancellationHandler {
 			var iterator = closed.stream.makeAsyncIterator()
@@ -445,6 +459,19 @@ final class SenderSession {
 		}
 		sender.stop()
 		injector.releaseAll()
+		if pixels != nil {
+			// The display Mac closes the connection when RDMA fails on its side, so a short
+			// connection counts as a failure too, whatever error this side saw.
+			var failed = Date().timeIntervalSince(connectedAt) < Self.rdmaTrialSeconds
+			if case TransportError.rdma? = error {
+				failed = true
+			}
+			if failed {
+				noteRDMAFailure()
+			} else {
+				rdmaFailures = 0
+			}
+		}
 		Log.transport.info("Disconnected from \(name, privacy: .public): \(String(describing: error), privacy: .public)")
 		return error
 	}
@@ -462,12 +489,26 @@ final class SenderSession {
 		throw lastError
 	}
 
-	/// Performs the hello exchange, which tells the receiver the display's size.
-	nonisolated private static func handshake(on stream: TCPStream, hello: HelloMessage) throws {
+	private func noteRDMAFailure() {
+		rdmaFailures += 1
+		if rdmaFailures == Self.rdmaFailureLimit {
+			Log.transport.error("RDMA failed \(Self.rdmaFailureLimit, privacy: .public) times in a row; pixels go over TCP until MokaScreen restarts")
+		}
+	}
+
+	/// Performs the hello exchange, which tells the receiver the display's size, and sets up RDMA
+	/// if both Macs can use it.
+	/// - Returns: The channel for pixels over RDMA, or nil to send them on the stream.
+	nonisolated private static func handshake(on stream: TCPStream, hello: HelloMessage, offersRDMA: Bool, frameBytes: Int) throws -> RDMAPixelChannel? {
 		stream.setReadTimeout(3)
 		try stream.writeHeader { hello.encode(into: $0) }
-		_ = try stream.readHeader(HelloAckMessage.decode)
+		let ack = try stream.readHeader(HelloAckMessage.decode)
+		var pixels: RDMAPixelChannel?
+		if ack.acceptsRDMA, offersRDMA {
+			pixels = try RDMAPixelChannel.offer(on: stream, frameBytes: frameBytes)
+		}
 		stream.setReadTimeout(nil)
+		return pixels
 	}
 
 	/// Records how every frame travels from capture to the display Mac's glass for `seconds`,

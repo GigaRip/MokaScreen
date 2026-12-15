@@ -8,6 +8,7 @@
 // -----------------------------------------------------------------------------
 
 import Foundation
+import Synchronization
 
 /// Memory that can hold one full display of pixels, received straight off the socket.
 final class FrameSlot {
@@ -63,7 +64,10 @@ protocol FrameSink: AnyObject {
 /// rest of their frame is still arriving.
 final class FrameReceiver {
 	private let stream: ByteStream
-	private let pixels: PixelChannel
+	/// Read and replaced only on the reader thread; `activePixels` holds it for ``stop()``.
+	private var pixels: PixelChannel
+	private let activePixels = Mutex<PixelChannel?>(nil)
+	private let acceptsRDMA: Bool
 	private let sink: FrameSink
 	private let stats: ReceiverStats
 	private let clock: ClockSync?
@@ -79,14 +83,16 @@ final class FrameReceiver {
 
 	/// - Parameters:
 	///   - pixels: Carries the frames' pixels; nil receives them inline on `stream`.
+	///   - acceptsRDMA: Offer the sender RDMA over Thunderbolt, if this Mac has a port for it.
 	///   - clock: Kept in step with the sender's clock by pinging it; nil sends no pings.
 	///   - onHello: Called on the reader thread once the sender is accepted.
 	///   - onSettings: Called on the reader thread when the sender changes a shared setting.
 	///   - onTimingRequest: Called on the reader thread when the sender asks for per-frame timing.
 	///   - onClose: Called once on the reader thread when the stream ends or fails.
-	init(stream: ByteStream, pixels: PixelChannel? = nil, sink: FrameSink, stats: ReceiverStats, clock: ClockSync? = nil, onHello: @escaping (HelloMessage) -> Void, onSettings: @escaping (SharedSettings) -> Void, onTimingRequest: @escaping (TimingRequestMessage) -> Void = { _ in }, onClose: @escaping (Error) -> Void) {
+	init(stream: ByteStream, pixels: PixelChannel? = nil, acceptsRDMA: Bool = false, sink: FrameSink, stats: ReceiverStats, clock: ClockSync? = nil, onHello: @escaping (HelloMessage) -> Void, onSettings: @escaping (SharedSettings) -> Void, onTimingRequest: @escaping (TimingRequestMessage) -> Void = { _ in }, onClose: @escaping (Error) -> Void) {
 		self.stream = stream
 		self.pixels = pixels ?? StreamPixelChannel(stream: stream)
+		self.acceptsRDMA = acceptsRDMA
 		self.sink = sink
 		self.stats = stats
 		self.clock = clock
@@ -114,6 +120,7 @@ final class FrameReceiver {
 	/// Closes the stream; the reader thread then exits and reports through `onClose`.
 	func stop() {
 		stream.close()
+		activePixels.withLock { $0?.close() }
 	}
 
 	/// Tells the sender that `frameID` reached the display at `glassTime`, in host nanoseconds.
@@ -200,7 +207,8 @@ final class FrameReceiver {
 		      (1...16_384).contains(hello.width), (1...16_384).contains(hello.height)
 		else { throw WireError.unsupportedFormat }
 		try sink.configure(width: Int(hello.width), height: Int(hello.height))
-		try stream.writeHeader { HelloAckMessage().encode(into: $0) }
+		let accepts = acceptsRDMA && RDMAPixelChannel.isAvailable
+		try stream.writeHeader { HelloAckMessage(acceptsRDMA: accepts).encode(into: $0) }
 		onHello(hello)
 		if clock != nil {
 			sendClockPings()
@@ -220,12 +228,20 @@ final class FrameReceiver {
 			case .clockPong(let pong):
 				clock?.record(sent: pong.pingSentTime, peerReceived: pong.receivedTime, peerSent: pong.sentTime, received: HostClock.now)
 				continue
+			case .rdmaConnect(let offer):
+				guard accepts else { throw WireError.unexpectedMessage(MessageType.rdmaConnect.rawValue) }
+				if let channel = try RDMAPixelChannel.answer(offer, on: stream) {
+					pixels = channel
+					activePixels.withLock { $0 = channel }
+				}
+				continue
 			case .unknown:
 				continue
 			}
 			guard let slot = sink.acquireSlot() else { throw TransportError.closed }
 			var committed = false
 			defer { if !committed { sink.releaseUnused(slot) } }
+			try pixels.beginFrame(destination: UnsafeMutableRawBufferPointer(start: slot.contents, count: slot.capacity), owner: slot.owner)
 
 			var rects: [ReceivedRect] = []
 			rects.reserveCapacity(Int(min(begin.rectCount, 4096)))
@@ -253,6 +269,7 @@ private enum SenderMessage {
 	case settings(SettingsMessage)
 	case timingRequest(TimingRequestMessage)
 	case clockPong(ClockPongMessage)
+	case rdmaConnect(RDMAConnectMessage)
 	case unknown
 
 	static func decode(_ p: UnsafeRawPointer) throws -> SenderMessage {
@@ -261,6 +278,7 @@ private enum SenderMessage {
 		case .settings: .settings(try SettingsMessage.decode(p))
 		case .timingRequest: .timingRequest(try TimingRequestMessage.decode(p))
 		case .clockPong: .clockPong(try ClockPongMessage.decode(p))
+		case .rdmaConnect: .rdmaConnect(try RDMAConnectMessage.decode(p))
 		// A rect outside a frame is a protocol error, not an unknown message.
 		case .rect, .hello, .helloAck, .presented, .displayReport, .paceReport, .frameTiming, .clockPing, .input: throw WireError.unexpectedMessage(WireHeader.type(p))
 		case nil: .unknown

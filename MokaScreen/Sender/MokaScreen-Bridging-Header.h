@@ -8,3 +8,6 @@
 // -----------------------------------------------------------------------------
 
 #import "CGVirtualDisplayPrivate.h"
+
+// RDMA over Thunderbolt (TN3205): Apple's Verbs API, linked from librdma with -lrdma.
+#include <infiniband/verbs.h>

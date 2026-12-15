@@ -63,6 +63,8 @@ enum TransportError: Error, CustomStringConvertible {
 	case timedOut
 	case system(String, Int32)
 	case unresolvable(String)
+	/// RDMA over Thunderbolt failed; the next connection carries pixels over TCP.
+	case rdma(String)
 
 	var description: String {
 		switch self {
@@ -70,6 +72,7 @@ enum TransportError: Error, CustomStringConvertible {
 		case .timedOut: "Connection timed out"
 		case .system(let operation, let code): "\(operation) failed: \(String(cString: strerror(code)))"
 		case .unresolvable(let host): "Cannot resolve \(host)"
+		case .rdma(let reason): "RDMA over Thunderbolt failed: \(reason)"
 		}
 	}
 

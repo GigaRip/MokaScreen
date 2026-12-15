@@ -74,6 +74,30 @@ struct WireTests {
 		#expect(try roundTrip(hello.encode, HelloMessage.decode) == hello)
 	}
 
+	@Test(arguments: [false, true])
+	func helloAckCarriesRDMAAcceptance(accepts: Bool) throws {
+		let ack = HelloAckMessage(acceptsRDMA: accepts)
+		#expect(try roundTrip(ack.encode, HelloAckMessage.decode) == ack)
+	}
+
+	@Test func helloAckFromBeforeRDMADeclinesIt() throws {
+		// Builds before RDMA wrote only the type, magic and version.
+		let ack = try roundTrip({ p in
+			WireHeader.clear(p)
+			WireHeader.store(MessageType.helloAck.rawValue, p, 0)
+			WireHeader.store(Wire.magic, p, 4)
+			WireHeader.store(Wire.version, p, 8)
+		}, HelloAckMessage.decode)
+		#expect(!ack.acceptsRDMA)
+	}
+
+	@Test func rdmaConnectRoundTrips() throws {
+		let gid: [UInt8] = [0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0x34, 0x4D, 0xB1, 0xFF, 0xFE, 0x9E, 0x50, 0xC4]
+		let offer = RDMAConnectMessage(queuePairs: [2320, 2321], lid: 2, gid: gid)
+		#expect(try roundTrip(offer.encode, RDMAConnectMessage.decode) == offer)
+		#expect(try roundTrip(RDMAConnectMessage.refusal.encode, RDMAConnectMessage.decode).queuePairs.isEmpty)
+	}
+
 	@Test func helloRejectsOtherVersions() {
 		var hello = HelloMessage(width: 1, height: 1)
 		hello.version = Wire.version + 1

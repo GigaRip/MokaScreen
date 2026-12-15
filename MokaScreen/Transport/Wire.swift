@@ -27,7 +27,10 @@ import Foundation
 /// times a second and the sender answers each with a `clockPong`, from which the receiver
 /// works out the difference between the two Macs' clocks. With keyboard and trackpad sharing
 /// on, the receiver sends an `input` for every key, pointer movement, click and scroll made on
-/// it while it shows the picture. A side ignores a
+/// it while it shows the picture. When the receiver's `helloAck` says it can use RDMA over
+/// Thunderbolt and the sender can too, the sender sends an `rdmaConnect` before its first frame
+/// and the receiver answers with its own; from then on pixels travel by RDMA and each `rect`
+/// header is followed by nothing on the stream. A side ignores a
 /// header type it does not know, outside a frame, so a later message type that
 /// carries no payload does not need a version change.
 enum Wire {
@@ -62,6 +65,7 @@ enum MessageType: UInt32 {
 	case clockPing = 11
 	case clockPong = 12
 	case input = 13
+	case rdmaConnect = 14
 }
 
 /// Errors raised while decoding the wire protocol.
@@ -129,12 +133,16 @@ struct HelloMessage: Equatable {
 /// Receiver → sender: accepts the session.
 struct HelloAckMessage: Equatable {
 	var version: UInt32 = Wire.version
+	/// The receiver can take pixels over RDMA over Thunderbolt. Builds before RDMA leave the
+	/// word zero, so no version change was needed.
+	var acceptsRDMA = false
 
 	func encode(into p: UnsafeMutableRawPointer) {
 		WireHeader.clear(p)
 		WireHeader.store(MessageType.helloAck.rawValue, p, 0)
 		WireHeader.store(Wire.magic, p, 4)
 		WireHeader.store(version, p, 8)
+		WireHeader.store(UInt32(acceptsRDMA ? 1 : 0), p, 12)
 	}
 
 	static func decode(_ p: UnsafeRawPointer) throws -> HelloAckMessage {
@@ -142,7 +150,47 @@ struct HelloAckMessage: Equatable {
 		guard WireHeader.load32(p, 4) == Wire.magic else { throw WireError.badMagic }
 		let version = WireHeader.load32(p, 8)
 		guard version == Wire.version else { throw WireError.versionMismatch(version) }
-		return HelloAckMessage(version: version)
+		return HelloAckMessage(version: version, acceptsRDMA: WireHeader.load32(p, 12) & 1 != 0)
+	}
+}
+
+/// Either direction, once each: one side's RDMA queue pairs, for the other to connect to.
+///
+/// The sender offers first; the receiver answers with its own, or with no queue pairs to keep
+/// pixels on the stream.
+struct RDMAConnectMessage: Equatable {
+	/// Queue pair numbers, in the order both sides use them.
+	var queuePairs: [UInt32]
+	var lid: UInt16
+	/// The port's GID: its IPv6 link-local address, which TN3205 addresses peers by.
+	var gid: [UInt8]
+
+	static let maximumQueuePairs = 2
+
+	/// A refusal: the receiver cannot use RDMA after all.
+	static let refusal = RDMAConnectMessage(queuePairs: [], lid: 0, gid: Array(repeating: 0, count: 16))
+
+	func encode(into p: UnsafeMutableRawPointer) {
+		WireHeader.clear(p)
+		WireHeader.store(MessageType.rdmaConnect.rawValue, p, 0)
+		for (i, qpn) in queuePairs.prefix(Self.maximumQueuePairs).enumerated() {
+			WireHeader.store(qpn, p, 4 + 4 * i)
+		}
+		WireHeader.store(UInt32(lid) | UInt32(min(queuePairs.count, Self.maximumQueuePairs)) << 16, p, 12)
+		for (i, byte) in gid.prefix(16).enumerated() {
+			p.storeBytes(of: byte, toByteOffset: 16 + i, as: UInt8.self)
+		}
+	}
+
+	static func decode(_ p: UnsafeRawPointer) throws -> RDMAConnectMessage {
+		try WireHeader.expect(.rdmaConnect, p)
+		let word = WireHeader.load32(p, 12)
+		let count = min(Int(word >> 16), maximumQueuePairs)
+		return RDMAConnectMessage(
+			queuePairs: (0..<count).map { WireHeader.load32(p, 4 + 4 * $0) },
+			lid: UInt16(truncatingIfNeeded: word),
+			gid: (0..<16).map { p.load(fromByteOffset: 16 + $0, as: UInt8.self) }
+		)
 	}
 }
 

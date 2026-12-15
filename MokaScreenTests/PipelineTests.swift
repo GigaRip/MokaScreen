@@ -152,6 +152,8 @@ private final class RecordingPixelChannel: PixelChannel, @unchecked Sendable {
 		var nonPixelChunkSizes: [Int]
 		var announcedBytes: Int
 		var pixelBytes: Int
+		/// Every pixel chunk lies within the frame's ``PixelSource``, which RDMA registers.
+		var pixelsInSource: Bool
 	}
 
 	private let inner: StreamPixelChannel
@@ -166,11 +168,15 @@ private final class RecordingPixelChannel: PixelChannel, @unchecked Sendable {
 		lock.withLock { recorded }
 	}
 
-	func writeFrame(_ chunks: UnsafeBufferPointer<UnsafeRawBufferPointer>, isPixels: UnsafeBufferPointer<Bool>) throws {
-		var frame = Frame(nonPixelChunkSizes: [], announcedBytes: 0, pixelBytes: 0)
+	func writeFrame(_ chunks: UnsafeBufferPointer<UnsafeRawBufferPointer>, isPixels: UnsafeBufferPointer<Bool>, source: PixelSource) throws {
+		var frame = Frame(nonPixelChunkSizes: [], announcedBytes: 0, pixelBytes: 0, pixelsInSource: true)
+		let sourceStart = source.memory.baseAddress!
 		for (chunk, pixels) in zip(chunks, isPixels) {
 			if pixels {
 				frame.pixelBytes += chunk.count
+				if chunk.baseAddress! < sourceStart || chunk.baseAddress! + chunk.count > sourceStart + source.memory.count {
+					frame.pixelsInSource = false
+				}
 			} else {
 				frame.nonPixelChunkSizes.append(chunk.count)
 				if let rect = try? RectMessage.decode(chunk.baseAddress!) {
@@ -179,7 +185,11 @@ private final class RecordingPixelChannel: PixelChannel, @unchecked Sendable {
 			}
 		}
 		lock.withLock { recorded.append(frame) }
-		try inner.writeFrame(chunks, isPixels: isPixels)
+		try inner.writeFrame(chunks, isPixels: isPixels, source: source)
+	}
+
+	func beginFrame(destination: UnsafeMutableRawBufferPointer, owner: AnyObject) throws {
+		try inner.beginFrame(destination: destination, owner: owner)
 	}
 
 	func receivePixels(into buffer: UnsafeMutableRawPointer, count: Int) throws {
@@ -188,6 +198,10 @@ private final class RecordingPixelChannel: PixelChannel, @unchecked Sendable {
 
 	func finishFrame() throws {
 		try inner.finishFrame()
+	}
+
+	func close() {
+		inner.close()
 	}
 }
 
@@ -220,7 +234,8 @@ private struct Loopback {
 
 		let receiverStats = ReceiverStats()
 		let hello = DispatchSemaphore(value: 0)
-		receiver = FrameReceiver(stream: serverStream, sink: sink, stats: receiverStats, clock: clock, onHello: { _ in hello.signal() }, onSettings: { [receiverHeard] in receiverHeard.record($0) }, onTimingRequest: { [timingRequests] in timingRequests.record($0.durationMillis) }, onClose: { _ in })
+		// Accepting RDMA while the sender does not offer it must leave pixels on the stream.
+		receiver = FrameReceiver(stream: serverStream, acceptsRDMA: true, sink: sink, stats: receiverStats, clock: clock, onHello: { _ in hello.signal() }, onSettings: { [receiverHeard] in receiverHeard.record($0) }, onTimingRequest: { [timingRequests] in timingRequests.record($0.durationMillis) }, onClose: { _ in })
 		receiver.start()
 		try client.writeHeader { HelloMessage(width: UInt32(width), height: UInt32(height)).encode(into: $0) }
 		_ = try client.readHeader(HelloAckMessage.decode)
@@ -288,6 +303,7 @@ struct PipelineTests {
 		for frame in frames {
 			#expect(frame.nonPixelChunkSizes.allSatisfy { $0 == Wire.headerSize })
 			#expect(frame.pixelBytes == frame.announcedBytes)
+			#expect(frame.pixelsInSource)
 			#expect(frame.nonPixelChunkSizes.count >= 2)
 		}
 		#expect(loopback.sink.snapshot() == expectedImage(width: width, height: height, fill: fill))

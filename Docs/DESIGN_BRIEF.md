@@ -6,7 +6,7 @@ mokascreen.com. Free macOS app that turns a second MacBook into a low-latency ex
 
 - **Hardware:** designed and measured on two 16" M5 Max MacBook Pros (3456×2234 native, 120 Hz ProMotion) over Thunderbolt 5. Any MacBook that runs macOS 27.2 with Thunderbolt 4 or 5 should work; a display Mac with a 60 Hz screen gives a 60 Hz extended display, and over Thunderbolt 4 whole-screen changes fall below 120 fps.
 - **OS:** macOS 27.2+. MokaScreen has only been run on 27.2, and the private CGVirtualDisplay API it uses was mapped there.
-- **No recoveryOS changes, no kexts, no entitlements requiring Apple approval.** RDMA over Thunderbolt is ruled out because it requires recoveryOS enablement.
+- **No recoveryOS changes, no kexts, no entitlements requiring Apple approval.** RDMA over Thunderbolt is used when the user has turned it on in System Settings (macOS 27; earlier macOS needed `rdma_ctl enable` in recoveryOS) and both Macs have Thunderbolt 5; otherwise pixels go over TCP.
 - One machine may be MDM-managed (work Mac); the app must be a normal user-space app.
 - Language: Swift throughout (the private CGVirtualDisplay declarations are an Objective-C header).
 
@@ -44,7 +44,9 @@ mokascreen.com. Free macOS app that turns a second MacBook into a low-latency ex
 
 **Transport**
 - Single TCP connection over Thunderbolt Bridge (`bridge0`), Nagle off, large socket buffers, behind `ByteStream` so the wire layer can change later.
-- Frame pixels go through `PixelChannel`, which today sends each rectangle's pixels right after its header on the stream. It is separate from `ByteStream` so pixels can move to RDMA over Thunderbolt, which only offers fixed-size messages into receives posted in advance.
+- Frame pixels go through `PixelChannel`. `StreamPixelChannel` sends each rectangle's pixels right after its header on the stream. `RDMAPixelChannel` sends them over RDMA over Thunderbolt (TN3205) while headers and every other message stay on TCP: Apple's Verbs offer only SEND into receives posted in advance on UC queue pairs, so both Macs cut each rectangle into 4 MB messages at the same offsets, spread over two queue pairs. Full-width rectangles go straight from the capture IOSurface; narrower ones are copied into a staging buffer first. Pixels land directly in the receiver's slot.
+- RDMA is negotiated per connection: the `helloAck` says whether the display Mac can take it, and an `rdmaConnect` each way exchanges queue pairs. Develop › Send Pixels over RDMA turns it off on either Mac. Two RDMA connections in a row that fail or end within 10 s put pixels on TCP until MokaScreen restarts.
+- Measured between two M5 Max MacBook Pros (2026-12-14): full frames at 120 Hz took 3.66 ms median and 3.85 ms worst over RDMA, against 4.70 and 16.2 ms over TCP, at about a quarter of TCP's whole-Mac CPU. RDMA completions can only be polled (`ibv_req_notify_cq` returns ENOTSUP), so the polling thread sleeps 25 µs between empty polls.
 - Fixed 32-byte message headers. Besides frames: `presented` acknowledgements carry each frame's glass time so the sender can time capture → glass without a shared clock; `clockPing`/`clockPong` four times a second give the display Mac the difference between the two host clocks (shortest recent round trip wins, slow exchanges ignored), so Smooth Motion's schedule is anchored to the connection's quickest trip instead of the recent frames' and does not shift when a scroll's large frames fill the window; `settings` keeps the display and statistics settings the same on both Macs; once-a-second display and pace reports; and, for Develop › Record Frame Timing, a timing request answered by one `frameTiming` report per frame.
 
 ## Findings that shaped the design
