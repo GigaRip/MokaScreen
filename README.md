@@ -25,6 +25,10 @@ Thunderbolt 4 networking carries at 120 Hz, so those drop below 120 frames per s
 With Thunderbolt 5 on both Macs, turning on **System Settings › Privacy & Security ›
 RDMA over Thunderbolt** on both (then restarting) makes frame times steadier: pixels
 then go by RDMA instead of TCP.
+Each Mac has only three RDMA connections for all its apps, and MokaScreen uses two, so
+other RDMA software over the same cable, such as an MLX cluster, may fail to start
+while MokaScreen is connected. Turn off **Use RDMA when available** in MokaScreen's
+Settings to leave them free.
 
 The extended display runs at the display Mac's refresh rate: up to 120 Hz on a
 ProMotion screen, 60 Hz on a MacBook Air. MokaScreen has been tested on two 16-inch
