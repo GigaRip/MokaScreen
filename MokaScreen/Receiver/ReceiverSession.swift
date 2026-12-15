@@ -226,13 +226,15 @@ final class ReceiverSession {
 			return
 		}
 		receiverStats.resetRecent()
-		var connection: Connection!
+		// Weak: the receiver's callbacks below would otherwise keep the connection, and through it
+		// the receiver, its renderer's slots and its RDMA queue pairs, alive after disconnect().
+		weak var current: Connection?
 		let clock = ClockSync()
 		// The loopback test's sender is this same Mac, which cannot be both ends of RDMA.
 		let acceptsRDMA = presentation == .fullScreen && RDMAPreference.isOn(in: .standard)
 		let receiver = FrameReceiver(stream: stream, acceptsRDMA: acceptsRDMA, sink: renderer, stats: receiverStats, clock: clock, onHello: { [weak self] hello in
 			Task { @MainActor in
-				guard let self, self.connection === connection else { return }
+				guard let self, let connection = current, self.connection === connection else { return }
 				self.show(connection, peer: stream.peerDescription, hello: hello)
 			}
 		}, onSettings: { [weak self] settings in
@@ -242,11 +244,12 @@ final class ReceiverSession {
 		}, onClose: { [weak self] error in
 			Log.transport.info("Sender disconnected: \(String(describing: error), privacy: .public)")
 			Task { @MainActor in
-				guard let self, self.connection === connection else { return }
+				guard let self, let connection = current, self.connection === connection else { return }
 				self.disconnect()
 			}
 		})
-		connection = Connection(receiver: receiver, renderer: renderer, clock: clock)
+		let connection = Connection(receiver: receiver, renderer: renderer, clock: clock)
+		current = connection
 		renderer.clock = clock
 		renderer.smoothMotion = SmoothMotionPreference.isOn(in: .standard)
 		renderer.smoothMotionFloorMillis = SmoothMotionFloorPreference.millis(in: .standard)

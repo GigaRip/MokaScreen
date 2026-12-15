@@ -109,6 +109,10 @@ final class FrameReceiver {
 				try run()
 			} catch {
 				stream.close()
+				// The device has only 3 RDMA queue pairs for every app on this Mac, so they go back
+				// now rather than whenever this receiver is freed.
+				activePixels.withLock { $0 = nil }
+				pixels = StreamPixelChannel(stream: stream)
 				onClose(error)
 			}
 		}
