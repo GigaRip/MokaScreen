@@ -296,7 +296,8 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/../Frameworks";
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.gigarip.mokascreen.dev;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = MokaScreen;
+				PRODUCT_NAME = "MokaScreen Dev";
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_OBJC_BRIDGING_HEADER = "MokaScreen/Sender/MokaScreen-Bridging-Header.h";
@@ -345,7 +346,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = macosx;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MokaScreen.app/Contents/MacOS/MokaScreen";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MokaScreen Dev.app/Contents/MacOS/MokaScreen Dev";
 			};
 			name = Debug;
 		};

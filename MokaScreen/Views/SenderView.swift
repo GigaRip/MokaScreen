@@ -146,7 +146,7 @@ private struct InputPermissionCallout: View {
 			VStack(alignment: .leading, spacing: 10) {
 				Text("Allow Accessibility")
 					.font(.headline)
-				Text("To use the other MacBook's keyboard and trackpad, turn on MokaScreen in Privacy & Security › Accessibility.")
+				Text("To use the other MacBook's keyboard and trackpad, turn on \(appNameInPrivacySettings) in Privacy & Security › Accessibility.")
 					.foregroundStyle(.secondary)
 					.fixedSize(horizontal: false, vertical: true)
 				Button("Open Privacy Settings") {
@@ -162,6 +162,20 @@ private struct InputPermissionCallout: View {
 	}
 }
 
+/// The name Privacy & Security lists this build under: "MokaScreen Dev" for Debug builds, which
+/// have their own bundle ID and so their own grants, separate from the installed app's.
+private let appNameInPrivacySettings = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "MokaScreen"
+
+#if DEBUG
+/// Development-signed builds are never added to the Screen Recording list on their own (seen on
+/// macOS 27.2: tccd answers "does not allow prompting; returning denied" and adds no entry, from
+/// DerivedData or /Applications alike), so the build is dragged in from Finder. The grant is
+/// keyed to the bundle ID and signing certificate, not the path.
+private let screenRecordingSteps = "Drag \(appNameInPrivacySettings) from the Finder window into Privacy & Security › Screen & System Audio Recording, turn it on, then reopen it."
+#else
+private let screenRecordingSteps = "Turn on \(appNameInPrivacySettings) in Privacy & Security › Screen & System Audio Recording, then reopen it."
+#endif
+
 /// Asks for Screen Recording permission. macOS applies a new grant only to a newly opened
 /// app, so the second step is reopening MokaScreen rather than trying again in place.
 private struct PermissionCallout: View {
@@ -176,15 +190,18 @@ private struct PermissionCallout: View {
 			VStack(alignment: .leading, spacing: 10) {
 				Text("Allow Screen Recording")
 					.font(.headline)
-				Text("MokaScreen reads the extended display with Screen Recording. Turn on MokaScreen in Privacy & Security › Screen & System Audio Recording, then reopen MokaScreen.")
+				Text("MokaScreen reads the extended display with Screen Recording. \(screenRecordingSteps)")
 					.foregroundStyle(.secondary)
 					.fixedSize(horizontal: false, vertical: true)
 				HStack {
 					Button("Open Privacy Settings") {
 						NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
+						#if DEBUG
+						NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+						#endif
 					}
 					.buttonStyle(.borderedProminent)
-					Button("Reopen MokaScreen", action: reopen)
+					Button("Reopen \(appNameInPrivacySettings)", action: reopen)
 				}
 				.padding(.top, 2)
 			}
