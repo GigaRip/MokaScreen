@@ -15,7 +15,6 @@ import SwiftUI
 struct MokaScreenApp: App {
 	@State private var model = AppModel()
 	@AppStorage(DeveloperModePreference.key) private var developerMode = false
-	@AppStorage(RDMAPreference.key) private var pixelsOverRDMA = RDMAPreference.defaultValue
 
 	/// Drives in-app updates via Sparkle. Held for the app's lifetime so the updater keeps
 	/// running; `startingUpdater: true` begins checking for updates at launch.
@@ -71,9 +70,6 @@ struct MokaScreenApp: App {
 				.keyboardShortcut("t", modifiers: [.command, .option])
 				.disabled(!model.sender.canRecordTiming)
 			Divider()
-			// Takes effect at the next connection.
-			Toggle("Send Pixels over RDMA", isOn: $pixelsOverRDMA)
-			Divider()
 			Button("Open Statistics Folder") {
 				let url = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/MokaScreen")
 				try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -99,9 +95,8 @@ enum StatisticsPreference {
 	}
 }
 
-/// Whether this Mac lets pixels go over RDMA over Thunderbolt (Develop › Send Pixels over RDMA).
-/// Pixels use RDMA only with it on at both Macs, and both Macs set up for RDMA. This Mac's only;
-/// not shared.
+/// Whether pixels go over RDMA over Thunderbolt when both Macs are set up for it (Settings ›
+/// Use RDMA when available). Kept the same on both Macs.
 enum RDMAPreference {
 	static let key = "pixelsOverRDMA"
 	static let defaultValue = true
@@ -178,6 +173,8 @@ struct SharedSettings: Equatable {
 	var smoothMotionFloorMillis: Int = SmoothMotionFloorPreference.defaultValue
 	/// See ``InputForwardingPreference``.
 	var forwardsInput: Bool = InputForwardingPreference.defaultValue
+	/// See ``RDMAPreference``.
+	var usesRDMA: Bool = RDMAPreference.defaultValue
 
 	/// This Mac's settings, from the standard user defaults.
 	static var current: SharedSettings {
@@ -191,7 +188,8 @@ struct SharedSettings: Equatable {
 			smoothMotion: SmoothMotionPreference.isOn(in: defaults),
 			fixedRefreshRate: FixedRefreshRatePreference.isOn(in: defaults),
 			smoothMotionFloorMillis: SmoothMotionFloorPreference.millis(in: defaults),
-			forwardsInput: InputForwardingPreference.isOn(in: defaults)
+			forwardsInput: InputForwardingPreference.isOn(in: defaults),
+			usesRDMA: RDMAPreference.isOn(in: defaults)
 		)
 	}
 
@@ -201,6 +199,7 @@ struct SharedSettings: Equatable {
 		defaults.set(fixedRefreshRate, forKey: FixedRefreshRatePreference.key)
 		defaults.set(smoothMotionFloorMillis, forKey: SmoothMotionFloorPreference.key)
 		defaults.set(forwardsInput, forKey: InputForwardingPreference.key)
+		defaults.set(usesRDMA, forKey: RDMAPreference.key)
 	}
 }
 

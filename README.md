@@ -143,11 +143,10 @@ bookkeeping of drawables in flight.
 
 ### Settings and the Develop menu
 
-**MokaScreen › Settings** (⌘,) holds Smooth Motion, its smoothness margin, holding
+**MokaScreen › Settings** (⌘,) holds Use RDMA when available, Smooth Motion, its smoothness margin, holding
 the display at 120 Hz, and Show statistics; these are kept the same on both Macs.
 Its **Developer mode** checkbox, for this Mac only, adds the **Develop** menu with
-the loopback test and the measuring tools below, and **Send Pixels over RDMA**, on
-by default, which keeps pixels on TCP when off. Without it the menu is hidden.
+the loopback test and the measuring tools below. Without it the menu is hidden.
 
 ### Trying it on one Mac
 

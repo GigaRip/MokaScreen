@@ -90,6 +90,11 @@ final class SenderSession {
 	@ObservationIgnored private var rdmaFailures = 0
 	static let rdmaFailureLimit = 2
 	static let rdmaTrialSeconds = 10.0
+	/// Whether the current connection carries pixels over RDMA; nil while not connected.
+	@ObservationIgnored private var connectionUsesRDMA: Bool?
+	/// Set while the connection is being closed to switch between RDMA and TCP, so its end is
+	/// neither an error to show nor an RDMA failure.
+	@ObservationIgnored private var switchingTransport = false
 	/// Identifies the current virtual display, so a termination callback from one that has
 	/// already been replaced is ignored.
 	@ObservationIgnored private var displayGeneration = 0
@@ -110,6 +115,7 @@ final class SenderSession {
 		receiverPanel = UserDefaults.standard.data(forKey: "receiverPanel").flatMap { try? JSONDecoder().decode(PanelGeometry.self, from: $0) } ?? .macBookPro16
 		settingsSync = SettingsSync(send: { [link] settings in link.sendSettings(settings) }, onChange: { [weak self] _ in
 			self?.updateInputForwarding()
+			self?.followRDMASetting()
 		})
 		updateInputForwarding()
 		// Property observers do not run during init, so the recorder is started by hand.
@@ -345,7 +351,10 @@ final class SenderSession {
 		connectTask = Task { [weak self] in
 			while !Task.isCancelled {
 				guard let self else { return }
-				if let error = await self.connectOnce() {
+				let error = await self.connectOnce()
+				if self.switchingTransport {
+					self.switchingTransport = false
+				} else if let error {
 					self.lastError = String(describing: error)
 				}
 				self.link.setSender(nil)
@@ -438,6 +447,7 @@ final class SenderSession {
 		}
 		senderStats.resetRecent()
 		senderStats.setPixelsOverRDMA(pixels != nil)
+		connectionUsesRDMA = pixels != nil
 		history = []
 		link.setSender(sender)
 		status = .connected(name)
@@ -460,7 +470,8 @@ final class SenderSession {
 		sender.stop()
 		injector.releaseAll()
 		senderStats.setPixelsOverRDMA(nil)
-		if pixels != nil {
+		connectionUsesRDMA = nil
+		if pixels != nil, !switchingTransport {
 			// The display Mac closes the connection when RDMA fails on its side, so a short
 			// connection counts as a failure too, whatever error this side saw.
 			var failed = Date().timeIntervalSince(connectedAt) < Self.rdmaTrialSeconds
@@ -564,6 +575,22 @@ final class SenderSession {
 	private func logIfStalled(_ stats: SenderSnapshot) {
 		guard stats.isSlowSecond else { return }
 		Log.stall.notice("Slow second: captured \(stats.capturedFrames, privacy: .public), sent \(stats.sentFrames, privacy: .public), superseded \(stats.supersededFrames, privacy: .public), \(stats.bytes, privacy: .public) bytes, slowest send \(stats.slowestSendMillis, format: .fixed(precision: 0), privacy: .public) ms for \(stats.slowestSendBytes, privacy: .public) bytes; delay p50 \(stats.latencyP50, format: .fixed(precision: 0), privacy: .public) ms, max \(stats.latencyMax, format: .fixed(precision: 0), privacy: .public) ms; display Mac share \(stats.displayDelay, format: .fixed(precision: 0), privacy: .public) ms, wait \(stats.displayWait, format: .fixed(precision: 0), privacy: .public) ms, \(stats.displayDrawsPerSecond, format: .fixed(precision: 0), privacy: .public) draws/s, \(stats.displayPresentedFPS, format: .fixed(precision: 0), privacy: .public) shown/s")
+	}
+
+	/// Reconnects when Settings › Use RDMA when available no longer matches how the connection
+	/// carries pixels; either Mac's change reaches this one through ``SettingsSync``.
+	private func followRDMASetting() {
+		let wanted = RDMAPreference.isOn(in: .standard)
+		if wanted {
+			rdmaFailures = 0
+		}
+		guard let current = connectionUsesRDMA, current != wanted, !loopback else { return }
+		// A Mac without RDMA would only reconnect to TCP again.
+		guard !wanted || RDMAPixelChannel.isAvailable else { return }
+		guard let sender = link.currentSender() else { return }
+		Log.transport.info("Reconnecting to send pixels over \(wanted ? "RDMA" : "TCP", privacy: .public)")
+		switchingTransport = true
+		sender.stop()
 	}
 
 	/// Matches the injector to Settings › Share the keyboard and trackpad, and asks macOS for

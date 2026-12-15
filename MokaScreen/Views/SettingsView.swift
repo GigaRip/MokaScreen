@@ -18,12 +18,23 @@ struct SettingsView: View {
 	@AppStorage(StatisticsPreference.key) private var showsStatistics = false
 	@AppStorage(InputForwardingPreference.key) private var forwardsInput = InputForwardingPreference.defaultValue
 	@AppStorage(DeveloperModePreference.key) private var developerMode = false
+	@AppStorage(RDMAPreference.key) private var usesRDMA = RDMAPreference.defaultValue
+	/// Whether this Mac has a Thunderbolt port with RDMA working at both ends; checked when the
+	/// window opens, since it opens the RDMA device.
+	@State private var rdmaAvailable = true
 
 	static let width: CGFloat = 500
 
 	var body: some View {
 		Form {
 			Section {
+				Toggle(isOn: $usesRDMA) {
+					Text("Use RDMA when available")
+					Text("Sends the picture straight between the two MacBooks' memory over Thunderbolt 5, instead of through the network. Even a full-screen change crosses in under 5 ms, without the network's occasional 15 ms hiccups, and both Macs spend about a quarter of the processor time on it.")
+					if !rdmaAvailable {
+						Text("Not available now: turn on RDMA over Thunderbolt in System Settings › Privacy & Security on both MacBooks, then restart them.")
+					}
+				}
 				Toggle(isOn: $smoothMotion) {
 					Text("Smooth Motion")
 					Text("Shows each frame on the other MacBook spaced exactly as your Mac drew it, so scrolling stays even. Adds a little delay.")
@@ -75,6 +86,7 @@ struct SettingsView: View {
 			}
 		}
 		.formStyle(.grouped)
+		.onAppear { rdmaAvailable = RDMAPixelChannel.isAvailable }
 		.frame(width: Self.width)
 		.fixedSize(horizontal: false, vertical: true)
 	}

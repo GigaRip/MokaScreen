@@ -75,6 +75,12 @@ struct WireTests {
 	}
 
 	@Test(arguments: [false, true])
+	func settingsCarryTheRDMASetting(usesRDMA: Bool) throws {
+		let message = SettingsMessage(settings: SharedSettings(showsStatistics: true, smoothMotion: true, forwardsInput: true, usesRDMA: usesRDMA))
+		#expect(try roundTrip(message.encode, SettingsMessage.decode) == message)
+	}
+
+	@Test(arguments: [false, true])
 	func helloAckCarriesRDMAAcceptance(accepts: Bool) throws {
 		let ack = HelloAckMessage(acceptsRDMA: accepts)
 		#expect(try roundTrip(ack.encode, HelloAckMessage.decode) == ack)

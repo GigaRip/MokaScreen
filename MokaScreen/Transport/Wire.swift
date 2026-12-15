@@ -297,7 +297,7 @@ struct SettingsMessage: Equatable {
 	func encode(into p: UnsafeMutableRawPointer) {
 		WireHeader.clear(p)
 		WireHeader.store(MessageType.settings.rawValue, p, 0)
-		WireHeader.store(UInt32(settings.showsStatistics ? 1 : 0) | UInt32(settings.smoothMotion ? 2 : 0) | UInt32(settings.fixedRefreshRate ? 4 : 0) | UInt32(settings.forwardsInput ? 8 : 0), p, 4)
+		WireHeader.store(UInt32(settings.showsStatistics ? 1 : 0) | UInt32(settings.smoothMotion ? 2 : 0) | UInt32(settings.fixedRefreshRate ? 4 : 0) | UInt32(settings.forwardsInput ? 8 : 0) | UInt32(settings.usesRDMA ? 16 : 0), p, 4)
 		WireHeader.store(UInt32(clamping: settings.smoothMotionFloorMillis), p, 8)
 	}
 
@@ -309,7 +309,8 @@ struct SettingsMessage: Equatable {
 			smoothMotion: flags & 2 != 0,
 			fixedRefreshRate: flags & 4 != 0,
 			smoothMotionFloorMillis: Int(min(WireHeader.load32(p, 8), 1000)),
-			forwardsInput: flags & 8 != 0
+			forwardsInput: flags & 8 != 0,
+			usesRDMA: flags & 16 != 0
 		))
 	}
 }
