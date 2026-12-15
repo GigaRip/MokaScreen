@@ -18,11 +18,22 @@ struct MokaScreenApp: App {
 
 	/// Drives in-app updates via Sparkle. Held for the app's lifetime so the updater keeps
 	/// running; `startingUpdater: true` begins checking for updates at launch.
+	///
+	/// Debug builds (bundle ID `com.gigarip.mokascreen.dev`) don't start it: the appcast
+	/// carries the release build, and installing it would replace the build under Xcode.
+	#if DEBUG
+	private let updaterController = SPUStandardUpdaterController(
+		startingUpdater: false,
+		updaterDelegate: nil,
+		userDriverDelegate: nil
+	)
+	#else
 	private let updaterController = SPUStandardUpdaterController(
 		startingUpdater: true,
 		updaterDelegate: nil,
 		userDriverDelegate: nil
 	)
+	#endif
 
 	var body: some Scene {
 		Window("MokaScreen", id: "main") {
