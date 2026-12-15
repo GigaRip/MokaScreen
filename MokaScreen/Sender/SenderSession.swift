@@ -459,6 +459,7 @@ final class SenderSession {
 		}
 		sender.stop()
 		injector.releaseAll()
+		senderStats.setPixelsOverRDMA(nil)
 		if pixels != nil {
 			// The display Mac closes the connection when RDMA fails on its side, so a short
 			// connection counts as a failure too, whatever error this side saw.
