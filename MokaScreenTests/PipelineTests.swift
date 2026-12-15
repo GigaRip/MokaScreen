@@ -145,6 +145,52 @@ private final class TimingRequestLog: @unchecked Sendable {
 	}
 }
 
+/// A ``StreamPixelChannel`` that also records how each frame was split into headers and pixels.
+private final class RecordingPixelChannel: PixelChannel, @unchecked Sendable {
+	/// One sent frame: the rectangles its headers announced, and the pixel bytes that followed.
+	struct Frame {
+		var nonPixelChunkSizes: [Int]
+		var announcedBytes: Int
+		var pixelBytes: Int
+	}
+
+	private let inner: StreamPixelChannel
+	private let lock = NSLock()
+	private var recorded: [Frame] = []
+
+	init(stream: ByteStream) {
+		inner = StreamPixelChannel(stream: stream)
+	}
+
+	var frames: [Frame] {
+		lock.withLock { recorded }
+	}
+
+	func writeFrame(_ chunks: UnsafeBufferPointer<UnsafeRawBufferPointer>, isPixels: UnsafeBufferPointer<Bool>) throws {
+		var frame = Frame(nonPixelChunkSizes: [], announcedBytes: 0, pixelBytes: 0)
+		for (chunk, pixels) in zip(chunks, isPixels) {
+			if pixels {
+				frame.pixelBytes += chunk.count
+			} else {
+				frame.nonPixelChunkSizes.append(chunk.count)
+				if let rect = try? RectMessage.decode(chunk.baseAddress!) {
+					frame.announcedBytes += Int(rect.byteCount)
+				}
+			}
+		}
+		lock.withLock { recorded.append(frame) }
+		try inner.writeFrame(chunks, isPixels: isPixels)
+	}
+
+	func receivePixels(into buffer: UnsafeMutableRawPointer, count: Int) throws {
+		try inner.receivePixels(into: buffer, count: count)
+	}
+
+	func finishFrame() throws {
+		try inner.finishFrame()
+	}
+}
+
 /// A connected sender/receiver pair over loopback TCP.
 private struct Loopback {
 	let sink = MemorySink()
@@ -158,8 +204,10 @@ private struct Loopback {
 	/// Durations of the timing requests the receiver heard, in milliseconds.
 	let timingRequests = TimingRequestLog()
 	let clock = ClockSync()
+	/// Set when the pair was made with `recordPixels`.
+	let recorder: RecordingPixelChannel?
 
-	init(width: Int, height: Int, settings: SharedSettings = SharedSettings(showsStatistics: false, smoothMotion: false)) throws {
+	init(width: Int, height: Int, settings: SharedSettings = SharedSettings(showsStatistics: false, smoothMotion: false), recordPixels: Bool = false) throws {
 		let port = UInt16.random(in: 48_000...58_000)
 		let accepted = DispatchSemaphore(value: 0)
 		var serverStream: TCPStream?
@@ -178,7 +226,8 @@ private struct Loopback {
 		_ = try client.readHeader(HelloAckMessage.decode)
 		guard hello.wait(timeout: .now() + 5) == .success else { throw TestError.setup }
 
-		sender = FrameSender(stream: client, width: width, height: height, stats: senderStats, settings: settings, onSettings: { [senderHeard] in senderHeard.record($0) }) { _ in }
+		recorder = recordPixels ? RecordingPixelChannel(stream: client) : nil
+		sender = FrameSender(stream: client, pixels: recorder, width: width, height: height, stats: senderStats, settings: settings, onSettings: { [senderHeard] in senderHeard.record($0) }) { _ in }
 		let receiver = receiver
 		sink.onCommit = { receiver.reportPresented(frameID: $0, glassTime: HostClock.now) }
 	}
@@ -218,6 +267,30 @@ struct PipelineTests {
 		#expect(stats.latencyP50 > 0)
 		#expect(stats.maxCoverage == 1)
 		#expect(stats.meanCoverage < 1)
+	}
+
+	// The RDMA channel sends only the chunks marked as pixels on its own wire, so every other chunk
+	// must be a whole header and the pixels must add up to what the rectangle headers announce.
+	@Test(arguments: [(641, 401), (640, 400)])
+	func framesSplitIntoHeadersAndPixels(size: (Int, Int)) throws {
+		let (width, height) = size
+		let loopback = try Loopback(width: width, height: height, recordPixels: true)
+		defer { loopback.close() }
+		let fill: (Int, Int) -> UInt32 = { x, y in UInt32(truncatingIfNeeded: x &* 7 ^ y &* 13) | 0xFF00_0000 }
+		loopback.sender.submit(try makeFrame(width: width, height: height, fill: fill, dirty: []))
+		#expect(loopback.sink.waitForFrame())
+		loopback.sender.submit(try makeFrame(width: width, height: height, fill: fill, dirty: [CGRect(x: 100, y: 50, width: 70, height: 33), CGRect(x: 400, y: 300, width: 20, height: 20)]))
+		#expect(loopback.sink.waitForFrame())
+
+		let frames = try #require(loopback.recorder).frames
+		#expect(frames.count == 2)
+		#expect(frames.first?.pixelBytes == width * height * 4)
+		for frame in frames {
+			#expect(frame.nonPixelChunkSizes.allSatisfy { $0 == Wire.headerSize })
+			#expect(frame.pixelBytes == frame.announcedBytes)
+			#expect(frame.nonPixelChunkSizes.count >= 2)
+		}
+		#expect(loopback.sink.snapshot() == expectedImage(width: width, height: height, fill: fill))
 	}
 
 	@Test func settingsTravelBothWaysBetweenFrames() throws {

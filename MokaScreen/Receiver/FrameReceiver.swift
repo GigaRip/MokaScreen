@@ -63,6 +63,7 @@ protocol FrameSink: AnyObject {
 /// rest of their frame is still arriving.
 final class FrameReceiver {
 	private let stream: ByteStream
+	private let pixels: PixelChannel
 	private let sink: FrameSink
 	private let stats: ReceiverStats
 	private let clock: ClockSync?
@@ -77,13 +78,15 @@ final class FrameReceiver {
 	private var ackScheduled = false
 
 	/// - Parameters:
+	///   - pixels: Carries the frames' pixels; nil receives them inline on `stream`.
 	///   - clock: Kept in step with the sender's clock by pinging it; nil sends no pings.
 	///   - onHello: Called on the reader thread once the sender is accepted.
 	///   - onSettings: Called on the reader thread when the sender changes a shared setting.
 	///   - onTimingRequest: Called on the reader thread when the sender asks for per-frame timing.
 	///   - onClose: Called once on the reader thread when the stream ends or fails.
-	init(stream: ByteStream, sink: FrameSink, stats: ReceiverStats, clock: ClockSync? = nil, onHello: @escaping (HelloMessage) -> Void, onSettings: @escaping (SharedSettings) -> Void, onTimingRequest: @escaping (TimingRequestMessage) -> Void = { _ in }, onClose: @escaping (Error) -> Void) {
+	init(stream: ByteStream, pixels: PixelChannel? = nil, sink: FrameSink, stats: ReceiverStats, clock: ClockSync? = nil, onHello: @escaping (HelloMessage) -> Void, onSettings: @escaping (SharedSettings) -> Void, onTimingRequest: @escaping (TimingRequestMessage) -> Void = { _ in }, onClose: @escaping (Error) -> Void) {
 		self.stream = stream
+		self.pixels = pixels ?? StreamPixelChannel(stream: stream)
 		self.sink = sink
 		self.stats = stats
 		self.clock = clock
@@ -232,10 +235,11 @@ final class FrameReceiver {
 				try rect.validate(displayWidth: hello.width, displayHeight: hello.height)
 				let byteCount = Int(rect.byteCount)
 				guard offset + byteCount <= slot.capacity else { throw WireError.frameTooLarge }
-				try stream.read(into: slot.contents + offset, count: byteCount)
+				try pixels.receivePixels(into: slot.contents + offset, count: byteCount)
 				rects.append(ReceivedRect(x: Int(rect.x), y: Int(rect.y), width: Int(rect.width), height: Int(rect.height), offset: offset))
 				offset += byteCount
 			}
+			try pixels.finishFrame()
 			stats.recordReceived(bytes: offset + Wire.headerSize * (1 + rects.count))
 			committed = true
 			sink.commit(ReceivedFrame(frameID: begin.frameID, rects: rects, slot: slot, receivedTime: HostClock.now, captureTime: begin.captureTime))

@@ -24,6 +24,7 @@ final class FrameSender {
 	static let fullFrameThreshold = 0.85
 
 	private let stream: ByteStream
+	private let pixels: PixelChannel
 	private let width: Int
 	private let height: Int
 	private let stats: SenderStats
@@ -48,14 +49,16 @@ final class FrameSender {
 
 	/// Starts the send and acknowledgement threads on a stream that has completed the handshake.
 	/// - Parameters:
+	///   - pixels: Carries the frames' pixels; nil sends them inline on `stream`.
 	///   - settings: This Mac's shared settings, sent before the first frame so the receiver
 	///     starts out matching them.
 	///   - onSettings: Called from a background thread when the receiver changes a setting.
 	///   - onInput: Called from the acknowledgement thread for each keyboard or trackpad event
 	///     the receiver forwards.
 	///   - onClose: Called once, from a background thread, when the connection fails.
-	init(stream: ByteStream, width: Int, height: Int, stats: SenderStats, settings: SharedSettings, onSettings: @escaping (SharedSettings) -> Void, onInput: @escaping (InputMessage) -> Void = { _ in }, onClose: @escaping (Error) -> Void) {
+	init(stream: ByteStream, pixels: PixelChannel? = nil, width: Int, height: Int, stats: SenderStats, settings: SharedSettings, onSettings: @escaping (SharedSettings) -> Void, onInput: @escaping (InputMessage) -> Void = { _ in }, onClose: @escaping (Error) -> Void) {
 		self.stream = stream
+		self.pixels = pixels ?? StreamPixelChannel(stream: stream)
 		self.width = width
 		self.height = height
 		self.stats = stats
@@ -123,9 +126,11 @@ final class FrameSender {
 
 	private func sendLoop() {
 		var chunks = UnsafeMutableBufferPointer<UnsafeRawBufferPointer>.allocate(capacity: 4096)
+		var isPixels = UnsafeMutableBufferPointer<Bool>.allocate(capacity: 4096)
 		let headers = UnsafeMutableRawPointer.allocate(byteCount: Wire.headerSize * 4096, alignment: 8)
 		defer {
 			chunks.deallocate()
+			isPixels.deallocate()
 			headers.deallocate()
 		}
 
@@ -190,7 +195,7 @@ final class FrameSender {
 			}
 
 			do {
-				try send(frame, rects: rects, pickupTime: pickupTime, chunks: &chunks, headers: headers)
+				try send(frame, rects: rects, pickupTime: pickupTime, chunks: &chunks, isPixels: &isPixels, headers: headers)
 			} catch {
 				fail(error)
 				return
@@ -198,7 +203,7 @@ final class FrameSender {
 		}
 	}
 
-	private func send(_ frame: CapturedFrame, rects: [PixelRect], pickupTime: UInt64, chunks: inout UnsafeMutableBufferPointer<UnsafeRawBufferPointer>, headers: UnsafeMutableRawPointer) throws {
+	private func send(_ frame: CapturedFrame, rects: [PixelRect], pickupTime: UInt64, chunks: inout UnsafeMutableBufferPointer<UnsafeRawBufferPointer>, isPixels: inout UnsafeMutableBufferPointer<Bool>, headers: UnsafeMutableRawPointer) throws {
 		let pixelBuffer = frame.pixelBuffer
 		// Timed for Record Frame Timing: 0.8–1.4 ms pass between a frame's hand-off and the start
 		// of its write, and waking this thread accounts for 0.01 ms of it (measured 2026-11-21).
@@ -214,6 +219,8 @@ final class FrameSender {
 		if needed > chunks.count {
 			chunks.deallocate()
 			chunks = .allocate(capacity: needed)
+			isPixels.deallocate()
+			isPixels = .allocate(capacity: needed)
 		}
 		let headerSlots = 1 + rects.count
 		let headerBytes = headerSlots > 4096 ? UnsafeMutableRawPointer.allocate(byteCount: headerSlots * Wire.headerSize, alignment: 8) : headers
@@ -223,24 +230,25 @@ final class FrameSender {
 		nextFrameID += 1
 		FrameBeginMessage(frameID: frameID, captureTime: frame.captureTime, rectCount: UInt32(rects.count)).encode(into: headerBytes)
 		var count = 0
-		chunks[count] = UnsafeRawBufferPointer(start: headerBytes, count: Wire.headerSize)
-		count += 1
+		func append(_ chunk: UnsafeRawBufferPointer, pixels: Bool) {
+			chunks[count] = chunk
+			isPixels[count] = pixels
+			count += 1
+		}
+		append(UnsafeRawBufferPointer(start: headerBytes, count: Wire.headerSize), pixels: false)
 
 		var payloadBytes = 0
 		for (i, rect) in rects.enumerated() {
 			let header = headerBytes + (i + 1) * Wire.headerSize
 			let rowBytes = rect.width * 4
 			RectMessage(x: UInt32(rect.x), y: UInt32(rect.y), width: UInt32(rect.width), height: UInt32(rect.height), byteCount: UInt32(rowBytes * rect.height)).encode(into: header)
-			chunks[count] = UnsafeRawBufferPointer(start: header, count: Wire.headerSize)
-			count += 1
+			append(UnsafeRawBufferPointer(start: header, count: Wire.headerSize), pixels: false)
 			let origin = base + rect.y * bytesPerRow + rect.x * 4
 			if rowBytes == bytesPerRow {
-				chunks[count] = UnsafeRawBufferPointer(start: origin, count: rowBytes * rect.height)
-				count += 1
+				append(UnsafeRawBufferPointer(start: origin, count: rowBytes * rect.height), pixels: true)
 			} else {
 				for row in 0..<rect.height {
-					chunks[count] = UnsafeRawBufferPointer(start: origin + row * bytesPerRow, count: rowBytes)
-					count += 1
+					append(UnsafeRawBufferPointer(start: origin + row * bytesPerRow, count: rowBytes), pixels: true)
 				}
 			}
 			payloadBytes += rowBytes * rect.height
@@ -248,7 +256,7 @@ final class FrameSender {
 
 		inflight.record(frameID: frameID, captureTime: frame.captureTime)
 		let start = HostClock.now
-		try stream.write(UnsafeBufferPointer(rebasing: chunks[0..<count]))
+		try pixels.writeFrame(UnsafeBufferPointer(rebasing: chunks[0..<count]), isPixels: UnsafeBufferPointer(rebasing: isPixels[0..<count]))
 		let end = HostClock.now
 		let coverage = Double(payloadBytes) / Double(width * height * 4)
 		stats.recordSent(bytes: payloadBytes + headerSlots * Wire.headerSize, rects: rects.count, coverage: coverage, seconds: Double(end &- start) / 1e9, sinceHandoff: frame.handoffTime.map { Double(end &- min(end, $0)) / 1e9 })

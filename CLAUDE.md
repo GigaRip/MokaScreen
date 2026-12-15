@@ -38,5 +38,5 @@ first, over a Thunderbolt cable. The design brief lives in
 	user-space app.
 - The hot path (capture → wire → present) runs on dedicated threads with
 	blocking sockets. Keep allocation and locking out of it.
-- The wire layer sits behind `ByteStream`; nothing above `Transport/` knows
-	it is TCP.
+- The wire layer sits behind `ByteStream`, and frame pixels behind
+	`PixelChannel`; nothing above `Transport/` knows it is TCP.
