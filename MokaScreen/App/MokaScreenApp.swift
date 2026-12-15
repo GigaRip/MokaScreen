@@ -154,10 +154,11 @@ enum FixedRefreshRatePreference {
 }
 
 /// Whether the display Mac's keyboard and trackpad are sent to the Mac you work on while it
-/// shows the picture. Off by default while the feature is new.
+/// shows the picture. On by default since keyboard and trackpad sharing proved itself in use
+/// (0.1.34–0.1.37).
 enum InputForwardingPreference {
 	static let key = "forwardsInput"
-	static let defaultValue = false
+	static let defaultValue = true
 
 	static func isOn(in defaults: UserDefaults) -> Bool {
 		defaults.object(forKey: key) as? Bool ?? defaultValue

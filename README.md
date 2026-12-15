@@ -44,7 +44,9 @@ Do this once on each Mac.
 2. **Install MokaScreen** in /Applications and open it.
 3. **Pick a role.**
 	- On the Mac you work on: **Extend this Mac**. macOS asks for *Screen Recording*
-		permission; allow it, then quit and reopen MokaScreen when macOS offers.
+		permission; allow it, then quit and reopen MokaScreen when macOS offers. It
+		also asks for *Accessibility*, which lets the other MacBook's keyboard and
+		trackpad control this Mac.
 	- On the other Mac: **Be the display**. macOS asks to allow *Local Network*
 		access; allow it.
 4. On the Mac you work on, open **Arrange Displays…** and drag the *MokaScreen*
@@ -53,6 +55,8 @@ Do this once on each Mac.
 From then on MokaScreen remembers each Mac's role and connects by itself when it
 opens. On the display Mac, switching to another app pauses the picture and switching
 back to MokaScreen resumes it; hold **Esc** for a second to get your screen back.
+While the picture shows, the display Mac's keyboard and trackpad control the Mac you
+work on; ⌘Tab still switches the display Mac's own apps.
 
 Smooth Motion, how much margin it keeps, holding the display at 120 Hz, and
 statistics are in **MokaScreen › Settings** (⌘,), and stay the same on both Macs.
