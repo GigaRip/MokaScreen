@@ -146,7 +146,7 @@ private struct InputPermissionCallout: View {
 			VStack(alignment: .leading, spacing: 10) {
 				Text("Allow Accessibility")
 					.font(.headline)
-				Text("To use the other MacBook's keyboard and trackpad, turn on \(appNameInPrivacySettings) in Privacy & Security › Accessibility, or turn off Share the keyboard and trackpad in MokaScreen's Settings.")
+				Text("To use the other MacBook's keyboard and trackpad, turn on \(appNameInPrivacySettings) in Privacy & Security › Accessibility.")
 					.foregroundStyle(.secondary)
 					.fixedSize(horizontal: false, vertical: true)
 				Button("Open Privacy Settings") {
